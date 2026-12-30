@@ -123,6 +123,8 @@ async def main_loop(configuration: AllConfig):
                 asyncio.get_running_loop().call_exception_handler(
                     {"message": "shutdown condition received"}
                 )
+                # The task group now waits for stay_connected, which the
+                # shutdown that the handler just started will cancel.
                 return
             else:
                 wait_for_shutdown_condition_task.cancel()

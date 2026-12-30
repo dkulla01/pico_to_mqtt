@@ -61,8 +61,10 @@ class Broker:
                 await self._hold_connection(client)
             # aiomqtt lets some socket errors through as they are.
             except (aiomqtt.MqttError, OSError) as e:
-                # Leaving a lost connection raises its error, even in place of a
-                # cancellation, which must still end this.
+                # If we're told to stop just as the connection drops, aiomqtt's
+                # cleanup raises the connection error in place of the
+                # CancelledError. Retrying then would ignore the request to
+                # stop, so check for one and stop.
                 task = asyncio.current_task()
                 if task is not None and task.cancelling():
                     raise asyncio.CancelledError() from e
@@ -79,8 +81,10 @@ class Broker:
             LOGGER.info("connected to the mqtt broker")
             self._connected_client = client
             try:
-                # Nothing is subscribed to, so no message comes: this is how
-                # aiomqtt says that the connection was lost.
+                # Wait here until the connection is lost. messages() is what the
+                # broker sends us, which is nothing, as we don't subscribe to
+                # anything. So this loop just sleeps, until aiomqtt raises an
+                # MqttError in it because the connection is gone.
                 async with client.messages() as messages:
                     async for _message in messages:
                         pass
