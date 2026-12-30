@@ -67,7 +67,7 @@ async def main_loop(configuration: AllConfig):
 
     async with asyncio.TaskGroup() as task_group:
         task_group.create_task(broker.stay_connected())
-        caseta_event_handler = EventHandler(broker, shutdown_condition)
+        caseta_event_handler = EventHandler(broker)
         button_tracker = ButtonTracker(
             shutdown_condition,
             caseta_event_handler,

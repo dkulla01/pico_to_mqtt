@@ -1,5 +1,3 @@
-import asyncio
-
 import aiomqtt
 import pytest
 from pico_to_mqtt.broker import Broker
@@ -23,22 +21,24 @@ async def test_a_press_the_broker_cant_take_is_dropped(
 ):
     broker = mocker.create_autospec(Broker, instance=True)
     broker.publish.side_effect = aiomqtt.MqttError("not connected")
-    shutdown_condition = mocker.create_autospec(asyncio.Condition, instance=True)
 
-    await EventHandler(broker, shutdown_condition).handle_event(_EVENT)
+    await EventHandler(broker).handle_event(_EVENT)
 
-    shutdown_condition.notify.assert_not_called()
-    assert "dropped" in caplog.text
+    (record,) = caplog.records
+    assert record.levelname == "WARNING"
+    assert "dropped" in record.message
 
 
 @pytest.mark.asyncio
-async def test_any_other_publish_error_shuts_down(mocker: MockerFixture):
+async def test_a_press_that_cant_be_published_is_dropped(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+):
     broker = mocker.create_autospec(Broker, instance=True)
     broker.publish.side_effect = ValueError("bad topic")
-    shutdown_condition = asyncio.Condition()
-    notify = mocker.spy(shutdown_condition, "notify")
 
-    with pytest.raises(ValueError):
-        await EventHandler(broker, shutdown_condition).handle_event(_EVENT)
+    await EventHandler(broker).handle_event(_EVENT)
 
-    notify.assert_called_once()
+    (record,) = caplog.records
+    assert record.levelname == "ERROR"
+    assert "dropped" in record.message
+    assert record.exc_info, "the log has no traceback"

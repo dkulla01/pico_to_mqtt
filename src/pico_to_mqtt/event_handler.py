@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 from enum import Enum
@@ -27,13 +26,8 @@ class CasetaEvent:
 
 
 class EventHandler:
-    def __init__(
-        self,
-        broker: Broker,
-        shutdown_condition: asyncio.Condition,
-    ) -> None:
+    def __init__(self, broker: Broker) -> None:
         self._broker = broker
-        self._shutdown_condition = shutdown_condition
 
     async def handle_event(self, event: CasetaEvent):
         topic = (
@@ -59,16 +53,11 @@ class EventHandler:
                 payload_str,
                 e,
             )
-        except Exception as e:
-            LOGGER.error(
-                (
-                    "encountered an error trying to publish mqtt message. "
-                    "topic: %s, message: %s, exception: %s"
-                ),
+        except Exception:
+            # Such as a # in the remote's name, which a topic can't have. A
+            # restart wouldn't fix that, and would stop every other remote too.
+            LOGGER.exception(
+                "couldn't publish a message, so it's dropped. topic: %s, message: %s",
                 topic,
                 payload_str,
-                e,
             )
-            async with self._shutdown_condition:
-                self._shutdown_condition.notify()
-            raise e
