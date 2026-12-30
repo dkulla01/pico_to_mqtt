@@ -7,11 +7,10 @@ import sys
 import traceback
 from typing import Any, Mapping, Optional
 
-import aiomqtt
-
+from pico_to_mqtt.broker import Broker
 from pico_to_mqtt.caseta.button_watcher import ButtonTracker
 from pico_to_mqtt.caseta.topology import Topology, default_bridge
-from pico_to_mqtt.config import AllConfig, MqttConfig, MqttCredentials, get_config
+from pico_to_mqtt.config import AllConfig, get_config
 from pico_to_mqtt.event_handler import EventHandler
 
 _LOGLEVEL = os.environ.get("LOGLEVEL", "INFO").upper()
@@ -62,33 +61,13 @@ def handle_exception(loop: asyncio.AbstractEventLoop, context: Mapping[str, Any]
     asyncio.create_task(shutdown(loop))
 
 
-def new_mqtt_client(
-    mqtt_config: MqttConfig, mqtt_credentials: MqttCredentials
-) -> aiomqtt.Client:
-    tls_params = aiomqtt.TLSParameters(
-        ca_certs=mqtt_config.path_to_mqtt_client_ca.as_posix(),
-        certfile=mqtt_config.path_to_mqtt_client_cert.as_posix(),
-        keyfile=mqtt_config.path_to_mqtt_client_key.as_posix(),
-    )
-    return aiomqtt.Client(
-        mqtt_config.hostname,
-        mqtt_config.port,
-        username=mqtt_credentials.username,
-        password=mqtt_credentials.password,
-        tls_params=tls_params,
-    )
-
-
 async def main_loop(configuration: AllConfig):
     shutdown_condition = asyncio.Condition()
-    mqtt_client = new_mqtt_client(
-        configuration.mqtt_config, configuration.mqtt_credentials
-    )
+    broker = Broker(configuration.mqtt_config, configuration.mqtt_credentials)
 
-    async with mqtt_client as context_managed_mqtt_client:
-        caseta_event_handler = EventHandler(
-            context_managed_mqtt_client, shutdown_condition
-        )
+    async with asyncio.TaskGroup() as task_group:
+        task_group.create_task(broker.stay_connected())
+        caseta_event_handler = EventHandler(broker)
         button_tracker = ButtonTracker(
             shutdown_condition,
             caseta_event_handler,
@@ -144,6 +123,8 @@ async def main_loop(configuration: AllConfig):
                 asyncio.get_running_loop().call_exception_handler(
                     {"message": "shutdown condition received"}
                 )
+                # The task group now waits for stay_connected, which the
+                # shutdown that the handler just started will cancel.
                 return
             else:
                 wait_for_shutdown_condition_task.cancel()
@@ -154,24 +135,47 @@ async def wait_for_shutdown_condition(shutdown_condition: asyncio.Condition) -> 
         await shutdown_condition.wait()
 
 
-def main():
+def main() -> int:
+    """Returns the process's exit status: 0 after a termination signal, 1 after
+    an error."""
     configuration = get_config()
     loop = asyncio.new_event_loop()
+    exit_status: Optional[int] = None  # what started the shutdown decides it
+
+    def _handle_exception(
+        loop: asyncio.AbstractEventLoop, context: Mapping[str, Any]
+    ) -> None:
+        nonlocal exit_status
+        if exit_status is None:
+            exit_status = 1
+        handle_exception(loop, context)
+
+    def _report_failure(task: "asyncio.Task[None]") -> None:
+        if not task.cancelled() and (exception := task.exception()):
+            loop.call_exception_handler(
+                {"message": "the main loop failed", "exception": exception}
+            )
+
     for termination_signal in _TERMINATION_SIGNALS:
 
         def _handle_termination_signal():
+            nonlocal exit_status
+            if exit_status is None:
+                exit_status = 0
             asyncio.create_task(shutdown(loop, termination_signal))
 
         loop.add_signal_handler(termination_signal, _handle_termination_signal)
-    loop.set_exception_handler(handle_exception)
+    loop.set_exception_handler(_handle_exception)
     try:
-        loop.create_task(main_loop(configuration))
+        main_task = loop.create_task(main_loop(configuration))
+        main_task.add_done_callback(_report_failure)
         loop.run_forever()
     finally:
         loop.close()
 
     LOGGER.info("shutdown work complete.")
+    return exit_status or 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

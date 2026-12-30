@@ -1,7 +1,7 @@
 import pytest
 from typed_settings.exceptions import InvalidSettingsError
+from pico_to_mqtt.broker import new_mqtt_client
 from pico_to_mqtt.config import get_config
-from pico_to_mqtt.main import new_mqtt_client
 from pytest_mock import MockerFixture
 
 _REQUIRED_ENV = {
@@ -31,7 +31,7 @@ def required_env(monkeypatch: pytest.MonkeyPatch):
 
 
 def _client_kwargs(mocker: MockerFixture):
-    mock_client = mocker.patch("pico_to_mqtt.main.aiomqtt.Client")
+    mock_client = mocker.patch("pico_to_mqtt.broker.aiomqtt.Client")
     config = get_config()
     new_mqtt_client(config.mqtt_config, config.mqtt_credentials)
     _args, kwargs = mock_client.call_args

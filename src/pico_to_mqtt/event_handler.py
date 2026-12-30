@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 from enum import Enum
@@ -6,6 +5,7 @@ from enum import Enum
 import aiomqtt
 import attrs
 
+from pico_to_mqtt.broker import Broker
 from pico_to_mqtt.caseta.model import ButtonId, PicoRemote
 
 LOGGER = logging.getLogger(__name__)
@@ -26,13 +26,8 @@ class CasetaEvent:
 
 
 class EventHandler:
-    def __init__(
-        self,
-        context_managed_mqtt_client: aiomqtt.Client,
-        shutdown_condition: asyncio.Condition,
-    ) -> None:
-        self._context_managed_mqtt_client = context_managed_mqtt_client
-        self._shutdown_condition = shutdown_condition
+    def __init__(self, broker: Broker) -> None:
+        self._broker = broker
 
     async def handle_event(self, event: CasetaEvent):
         topic = (
@@ -48,17 +43,21 @@ class EventHandler:
         }
         payload_str = json.dumps(payload)
         try:
-            await self._context_managed_mqtt_client.publish(topic, payload_str)
-        except Exception as e:
-            LOGGER.error(
-                (
-                    "encountered an error trying to publish mqtt message. "
-                    "topic: %s, message: %s, exception: %s"
-                ),
+            await self._broker.publish(topic, payload_str)
+        except aiomqtt.MqttError as e:
+            # The broker's connection is being made again meanwhile.
+            LOGGER.warning(
+                "the mqtt broker can't take a message, so it's dropped. "
+                "topic: %s, message: %s, exception: %s",
                 topic,
                 payload_str,
                 e,
             )
-            async with self._shutdown_condition:
-                self._shutdown_condition.notify()
-            raise e
+        except Exception:
+            # Such as a # in the remote's name, which a topic can't have. A
+            # restart wouldn't fix that, and would stop every other remote too.
+            LOGGER.exception(
+                "couldn't publish a message, so it's dropped. topic: %s, message: %s",
+                topic,
+                payload_str,
+            )

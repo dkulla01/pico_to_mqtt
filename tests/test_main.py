@@ -1,38 +1,42 @@
-from pathlib import Path
+import asyncio
+import os
+import signal
 
-from pico_to_mqtt.config import MqttConfig, MqttCredentials
-from pico_to_mqtt.main import new_mqtt_client
+import pytest
+from pico_to_mqtt.main import main
 from pytest_mock import MockerFixture
 
-_MQTT_CONFIG = MqttConfig(
-    path_to_mqtt_client_cert=Path("/certs/mqtt.crt"),
-    path_to_mqtt_client_key=Path("/certs/mqtt.key"),
-    path_to_mqtt_client_ca=Path("/certs/mqtt-ca.pem"),
-    hostname="broker.local",
-    port=8883,
-)
+
+@pytest.fixture(autouse=True)
+def _no_config(mocker: MockerFixture) -> None:
+    mocker.patch("pico_to_mqtt.main.get_config")
 
 
-def test_new_mqtt_client_without_credentials_passes_no_username_or_password(
-    mocker: MockerFixture,
-):
-    mock_client = mocker.patch("pico_to_mqtt.main.aiomqtt.Client")
+def test_an_error_exits_non_zero(mocker: MockerFixture):
+    async def main_loop(_configuration: object) -> None:
+        raise ValueError("something a retry can't fix")
 
-    new_mqtt_client(_MQTT_CONFIG, MqttCredentials())
+    mocker.patch("pico_to_mqtt.main.main_loop", main_loop)
 
-    _args, kwargs = mock_client.call_args
-    assert kwargs["username"] is None
-    assert kwargs["password"] is None
-    assert kwargs["tls_params"].certfile == "/certs/mqtt.crt"
+    assert main() == 1
 
 
-def test_new_mqtt_client_with_credentials_passes_username_and_password(
-    mocker: MockerFixture,
-):
-    mock_client = mocker.patch("pico_to_mqtt.main.aiomqtt.Client")
+def test_a_shutdown_after_an_error_elsewhere_exits_non_zero(mocker: MockerFixture):
+    async def main_loop(_configuration: object) -> None:
+        asyncio.get_running_loop().call_exception_handler(
+            {"message": "shutdown condition received"}
+        )
 
-    new_mqtt_client(_MQTT_CONFIG, MqttCredentials(username="pico", password="pw"))
+    mocker.patch("pico_to_mqtt.main.main_loop", main_loop)
 
-    _args, kwargs = mock_client.call_args
-    assert kwargs["username"] == "pico"
-    assert kwargs["password"] == "pw"
+    assert main() == 1
+
+
+def test_a_termination_signal_exits_zero(mocker: MockerFixture):
+    async def main_loop(_configuration: object) -> None:
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(60)
+
+    mocker.patch("pico_to_mqtt.main.main_loop", main_loop)
+
+    assert main() == 0
