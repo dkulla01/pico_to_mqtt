@@ -6,6 +6,7 @@ from enum import Enum
 import aiomqtt
 import attrs
 
+from pico_to_mqtt.broker import Broker
 from pico_to_mqtt.caseta.model import ButtonId, PicoRemote
 
 LOGGER = logging.getLogger(__name__)
@@ -28,10 +29,10 @@ class CasetaEvent:
 class EventHandler:
     def __init__(
         self,
-        context_managed_mqtt_client: aiomqtt.Client,
+        broker: Broker,
         shutdown_condition: asyncio.Condition,
     ) -> None:
-        self._context_managed_mqtt_client = context_managed_mqtt_client
+        self._broker = broker
         self._shutdown_condition = shutdown_condition
 
     async def handle_event(self, event: CasetaEvent):
@@ -48,7 +49,16 @@ class EventHandler:
         }
         payload_str = json.dumps(payload)
         try:
-            await self._context_managed_mqtt_client.publish(topic, payload_str)
+            await self._broker.publish(topic, payload_str)
+        except aiomqtt.MqttError as e:
+            # The broker's connection is being made again meanwhile.
+            LOGGER.warning(
+                "the mqtt broker can't take a message, so it's dropped. "
+                "topic: %s, message: %s, exception: %s",
+                topic,
+                payload_str,
+                e,
+            )
         except Exception as e:
             LOGGER.error(
                 (
