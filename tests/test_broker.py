@@ -57,7 +57,7 @@ def broker_with_clients(mocker: MockerFixture, *clients: FakeClient) -> Broker:
     return Broker(_MQTT_CONFIG, MqttCredentials(), timedelta(milliseconds=1))
 
 
-async def cancel(task: "asyncio.Task[None]") -> None:
+async def assert_cancel_ends(task: "asyncio.Task[None]") -> None:
     task.cancel()
     done, _pending = await asyncio.wait([task], timeout=1)
     assert done, "cancelling didn't end the task"
@@ -69,16 +69,16 @@ async def test_reconnects_after_losing_the_connection(mocker: MockerFixture):
     first, second = FakeClient(), FakeClient()
     broker = broker_with_clients(mocker, first, second)
     task = asyncio.create_task(broker.stay_connected())
-    await asyncio.wait_for(first.connected.wait(), 1)
+    await asyncio.wait_for(first.connected.wait(), timeout=1)
     await broker.publish("topic", "before")
 
     first.lost.set()
-    await asyncio.wait_for(second.connected.wait(), 1)
+    await asyncio.wait_for(second.connected.wait(), timeout=1)
     await broker.publish("topic", "after")
 
     assert first.published == [("topic", "before")]
     assert second.published == [("topic", "after")]
-    await cancel(task)
+    await assert_cancel_ends(task)
 
 
 @pytest.mark.asyncio
@@ -94,9 +94,9 @@ async def test_retries_a_connection_that_fails(mocker: MockerFixture, error: Exc
     broker = broker_with_clients(mocker, refused, accepted)
     task = asyncio.create_task(broker.stay_connected())
 
-    await asyncio.wait_for(accepted.connected.wait(), 1)
+    await asyncio.wait_for(accepted.connected.wait(), timeout=1)
 
-    await cancel(task)
+    await assert_cancel_ends(task)
 
 
 @pytest.mark.asyncio
@@ -112,7 +112,7 @@ async def test_a_missing_cert_is_not_retried():
     broker = Broker(_MQTT_CONFIG, MqttCredentials(), timedelta(milliseconds=1))
 
     with pytest.raises(FileNotFoundError):
-        await asyncio.wait_for(broker.stay_connected(), 1)
+        await asyncio.wait_for(broker.stay_connected(), timeout=1)
 
 
 @pytest.mark.asyncio
@@ -120,10 +120,12 @@ async def test_cancelling_as_the_connection_is_lost_ends_it(mocker: MockerFixtur
     client = FakeClient()
     broker = broker_with_clients(mocker, client, FakeClient())
     task = asyncio.create_task(broker.stay_connected())
-    await asyncio.wait_for(client.connected.wait(), 1)
+    await asyncio.wait_for(client.connected.wait(), timeout=1)
 
+    # No await between these two, so the task sees both at once: the connection
+    # is lost and it's told to stop.
     client.lost.set()
-    await cancel(task)
+    await assert_cancel_ends(task)
 
 
 def test_new_mqtt_client_without_credentials_passes_no_username_or_password(
